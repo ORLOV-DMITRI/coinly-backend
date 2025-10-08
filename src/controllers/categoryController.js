@@ -22,8 +22,9 @@ class CategoryController {
     async createCategory(req, res) {
         try {
             const userId = req.user.userId;
-            const { name, emoji } = req.body;
+            const { name, emoji, itemIds } = req.body;
 
+            // Валидация name
             if (!name) {
                 return res.status(400).json({
                     success: false,
@@ -31,7 +32,23 @@ class CategoryController {
                 });
             }
 
-            const result = await categoryService.createCategory(userId, { name, emoji });
+            // Валидация emoji (если передан)
+            if (emoji !== undefined && emoji !== null && emoji.length > 2) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Emoji must be max 2 characters'
+                });
+            }
+
+            // Валидация itemIds (если переданы)
+            if (itemIds !== undefined && !Array.isArray(itemIds)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'itemIds must be an array'
+                });
+            }
+
+            const result = await categoryService.createCategory(userId, { name, emoji, itemIds });
 
             res.status(201).json({
                 success: true,
@@ -44,7 +61,14 @@ class CategoryController {
             if (error.message === 'Category with this name already exists') {
                 return res.status(400).json({
                     success: false,
-                    message: error.message
+                    message: 'Категория с таким названием уже существует'
+                });
+            }
+
+            if (error.message === 'Some items do not belong to the user') {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Некоторые товары не принадлежат пользователю'
                 });
             }
 
@@ -87,9 +111,25 @@ class CategoryController {
         try {
             const userId = req.user.userId;
             const { id } = req.params;
-            const { name, emoji } = req.body;
+            const { name, emoji, itemIds } = req.body;
 
-            const result = await categoryService.updateCategory(id, userId, { name, emoji });
+            // Валидация emoji (если передан)
+            if (emoji !== undefined && emoji !== null && emoji.length > 2) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Emoji must be max 2 characters'
+                });
+            }
+
+            // Валидация itemIds (если переданы)
+            if (itemIds !== undefined && !Array.isArray(itemIds)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'itemIds must be an array'
+                });
+            }
+
+            const result = await categoryService.updateCategory(id, userId, { name, emoji, itemIds });
 
             res.status(200).json({
                 success: true,
@@ -111,6 +151,13 @@ class CategoryController {
                 return res.status(400).json({
                     success: false,
                     message: error.message
+                });
+            }
+
+            if (error.message === 'Some items do not belong to the user') {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Некоторые товары не принадлежат пользователю'
                 });
             }
 

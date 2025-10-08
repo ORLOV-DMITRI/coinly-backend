@@ -39,7 +39,7 @@ class AuthController {
         } catch (error) {
             console.error('Register error:', error);
 
-            if (error.message === 'User with this email already exists') {
+            if (error.message === 'Пользователь с таким email уже существует') {
                 return res.status(400).json({
                     success: false,
                     message: error.message
@@ -79,7 +79,7 @@ class AuthController {
             if (error.message === 'Invalid credentials') {
                 return res.status(401).json({
                     success: false,
-                    message: 'Invalid credentials'
+                    message: 'Неверный пароль'
                 });
             }
 

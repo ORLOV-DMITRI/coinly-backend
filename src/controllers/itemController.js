@@ -53,7 +53,7 @@ class ItemController {
             if (error.message === 'Item with this name already exists') {
                 return res.status(400).json({
                     success: false,
-                    message: error.message
+                    message: 'Товар с таким именем уже существует'
                 });
             }
 

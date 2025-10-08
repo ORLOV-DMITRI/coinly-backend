@@ -22,7 +22,7 @@ class CategoryService {
 
     async createCategory(userId, data) {
         try {
-            const { name, emoji } = data;
+            const { name, emoji, itemIds } = data;
 
             if (!name || name.trim().length === 0) {
                 throw new Error('Category name is required');
@@ -30,6 +30,7 @@ class CategoryService {
 
             const trimmedName = name.trim();
 
+            // Проверка дубликата имени
             const existingCategory = await prisma.category.findFirst({
                 where: {
                     userId,
@@ -41,15 +42,43 @@ class CategoryService {
                 throw new Error('Category with this name already exists');
             }
 
-            const category = await prisma.category.create({
-                data: {
-                    name: trimmedName,
-                    emoji: emoji || null,
-                    userId
+            // Если есть itemIds, проверяем ownership
+            if (itemIds && Array.isArray(itemIds) && itemIds.length > 0) {
+                const items = await prisma.item.findMany({
+                    where: {
+                        id: { in: itemIds },
+                        userId: userId
+                    }
+                });
+
+                if (items.length !== itemIds.length) {
+                    throw new Error('Some items do not belong to the user');
                 }
+            }
+
+            // Используем транзакцию для атомарности
+            const result = await prisma.$transaction(async (tx) => {
+                // Создаём категорию
+                const category = await tx.category.create({
+                    data: {
+                        name: trimmedName,
+                        emoji: emoji || null,
+                        userId
+                    }
+                });
+
+                // Привязываем товары к категории
+                if (itemIds && Array.isArray(itemIds) && itemIds.length > 0) {
+                    await tx.item.updateMany({
+                        where: { id: { in: itemIds } },
+                        data: { categoryId: category.id }
+                    });
+                }
+
+                return category;
             });
 
-            return { success: true, category };
+            return { success: true, category: result };
         } catch (error) {
             console.error('Error creating category:', error);
             throw error;
@@ -64,8 +93,13 @@ class CategoryService {
                     userId
                 },
                 include: {
-                    _count: {
-                        select: { items: true }
+                    items: {
+                        select: {
+                            id: true,
+                            name: true,
+                            prices: true,
+                            isFavorite: true
+                        }
                     }
                 }
             });
@@ -74,7 +108,16 @@ class CategoryService {
                 throw new Error('Category not found');
             }
 
-            return { success: true, category };
+            // Парсим prices из JSON string в массив чисел
+            const categoryWithParsedPrices = {
+                ...category,
+                items: category.items.map(item => ({
+                    ...item,
+                    prices: JSON.parse(item.prices)
+                }))
+            };
+
+            return { success: true, category: categoryWithParsedPrices };
         } catch (error) {
             console.error('Error getting category:', error);
             throw error;
@@ -83,8 +126,9 @@ class CategoryService {
 
     async updateCategory(categoryId, userId, data) {
         try {
-            const { name, emoji } = data;
+            const { name, emoji, itemIds } = data;
 
+            // Проверка существования категории
             const category = await prisma.category.findFirst({
                 where: {
                     id: categoryId,
@@ -96,6 +140,7 @@ class CategoryService {
                 throw new Error('Category not found');
             }
 
+            // Подготовка данных для обновления
             const updateData = {};
 
             if (name !== undefined) {
@@ -125,12 +170,51 @@ class CategoryService {
                 updateData.emoji = emoji || null;
             }
 
-            const updatedCategory = await prisma.category.update({
-                where: { id: categoryId },
-                data: updateData
+            // Если есть itemIds, проверяем ownership
+            if (itemIds !== undefined && Array.isArray(itemIds)) {
+                if (itemIds.length > 0) {
+                    const items = await prisma.item.findMany({
+                        where: {
+                            id: { in: itemIds },
+                            userId: userId
+                        }
+                    });
+
+                    if (items.length !== itemIds.length) {
+                        throw new Error('Some items do not belong to the user');
+                    }
+                }
+            }
+
+            // Используем транзакцию для атомарности
+            const result = await prisma.$transaction(async (tx) => {
+                // Обновляем категорию
+                const updatedCategory = await tx.category.update({
+                    where: { id: categoryId },
+                    data: updateData
+                });
+
+                // Если переданы itemIds, делаем полную перезапись связей
+                if (itemIds !== undefined && Array.isArray(itemIds)) {
+                    // 1. Отвязываем ВСЕ товары от категории
+                    await tx.item.updateMany({
+                        where: { categoryId: categoryId },
+                        data: { categoryId: null }
+                    });
+
+                    // 2. Привязываем новые товары
+                    if (itemIds.length > 0) {
+                        await tx.item.updateMany({
+                            where: { id: { in: itemIds } },
+                            data: { categoryId: categoryId }
+                        });
+                    }
+                }
+
+                return updatedCategory;
             });
 
-            return { success: true, category: updatedCategory };
+            return { success: true, category: result };
         } catch (error) {
             console.error('Error updating category:', error);
             throw error;
