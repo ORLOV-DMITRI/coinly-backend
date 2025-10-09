@@ -52,24 +52,30 @@ model Item {
   category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
   expenses Expense[]
 
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+  createdAt   DateTime      @default(now())
+  updatedAt   DateTime      @updatedAt
+  ExpenseItem ExpenseItem[]
 
   @@map("items")
 }
 
 model Expense {
-  id     String   @id @default(cuid())
-  amount Int
-  date   DateTime @default(now())
-  itemId String
-  userId String
+  id        String        @id @default(cuid())
+  date      DateTime      @default(now())
+  userId    String
+  user      User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items     ExpenseItem[]
+  createdAt DateTime      @default(now())
+  Item      Item?         @relation(fields: [itemId], references: [id])
+  itemId    String?
+}
 
-  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
-  item Item @relation(fields: [itemId], references: [id], onDelete: Cascade)
-
+model ExpenseItem {
+  id        String   @id @default(cuid())
+  expenseId String
+  expense   Expense  @relation(fields: [expenseId], references: [id], onDelete: Cascade)
+  itemId    String
+  item      Item     @relation(fields: [itemId], references: [id])
+  amount    Float
   createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@map("expenses")
 }

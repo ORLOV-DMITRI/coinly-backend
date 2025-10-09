@@ -30,33 +30,34 @@ class ExpenseController {
     async createExpense(req, res) {
         try {
             const userId = req.user.userId;
-            const { itemId, amount, date } = req.body;
+            const { items, date } = req.body;
 
             // Базовая валидация
-            if (!itemId) {
+            if (!items || !Array.isArray(items) || items.length === 0) {
                 return res.status(400).json({
                     success: false,
-                    message: 'Item ID is required'
+                    message: 'Items array is required and must not be empty'
                 });
             }
 
-            if (!amount) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'Amount is required'
-                });
-            }
-
-            if (typeof amount !== 'number' || amount <= 0) {
-                return res.status(400).json({
-                    success: false,
-                    message: 'Amount must be a positive number'
-                });
+            // Валидация каждого item
+            for (const item of items) {
+                if (!item.itemId) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Each item must have itemId'
+                    });
+                }
+                if (!item.amount || typeof item.amount !== 'number' || item.amount <= 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Each item must have valid amount (positive number)'
+                    });
+                }
             }
 
             const result = await expenseService.createExpense(userId, {
-                itemId,
-                amount,
+                items,
                 date
             });
 
@@ -70,14 +71,6 @@ class ExpenseController {
 
             if (error.message === 'Item not found') {
                 return res.status(404).json({
-                    success: false,
-                    message: error.message
-                });
-            }
-
-            if (error.message === 'Item ID is required' ||
-                error.message === 'Amount must be a positive number') {
-                return res.status(400).json({
                     success: false,
                     message: error.message
                 });

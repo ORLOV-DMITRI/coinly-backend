@@ -1,5 +1,6 @@
 const prisma = require('../utils/database');
 
+
 class ExpenseService {
     /**
      * Получить все расходы пользователя с фильтрацией
@@ -46,17 +47,29 @@ class ExpenseService {
             const expenses = await prisma.expense.findMany({
                 where,
                 include: {
-                    item: {
+                    items: {
                         include: {
-                            category: {
-                                select: { id: true, name: true, emoji: true }
+                            item: {
+                                include: {
+                                    category: {
+                                        select: { id: true, name: true, emoji: true }
+                                    }
+                                }
                             }
                         }
                     }
                 },
                 orderBy: {
-                    date: 'desc' // новые сначала
+                    date: 'desc'
                 }
+            });
+
+            expenses.forEach(expense => {
+                expense.items.forEach(expenseItem => {
+                    if (typeof expenseItem.item.prices === 'string') {
+                        expenseItem.item.prices = JSON.parse(expenseItem.item.prices);
+                    }
+                });
             });
 
             return { success: true, expenses };
@@ -70,62 +83,148 @@ class ExpenseService {
      * Создать расход с автодобавлением цены в item.prices
      * Использует Prisma транзакцию для атомарности
      */
-    async createExpense(userId, data) {
+
+    async createExpenseOld(userId, data) {
         try {
-            const { itemId, amount, date } = data;
-
-            // Валидация
-            if (!itemId) {
-                throw new Error('Item ID is required');
-            }
-
-            if (!amount || typeof amount !== 'number' || amount <= 0) {
-                throw new Error('Amount must be a positive number');
-            }
+            const { items, date } = data;
 
             return await prisma.$transaction(async (tx) => {
-                // 1. Проверяем что товар существует и принадлежит пользователю
-                const item = await tx.item.findFirst({
-                    where: { id: itemId, userId }
-                });
-
-                if (!item) {
-                    throw new Error('Item not found');
-                }
-
-                // 2. Создаём расход
+                // 1. Создать expense
                 const expense = await tx.expense.create({
                     data: {
-                        amount,
+                        userId,
                         date: date ? new Date(date) : new Date(),
-                        itemId,
-                        userId
-                    },
+                    }
+                });
+
+                // 2. Создать ExpenseItem для каждого товара + обновить prices
+                for (const { itemId, amount } of items) {
+                    // Проверка что товар существует и принадлежит пользователю
+                    const item = await tx.item.findFirst({
+                        where: { id: itemId, userId }
+                    });
+
+                    if (!item) {
+                        throw new Error('Item not found');
+                    }
+
+                    // Создать ExpenseItem
+                    await tx.expenseItem.create({
+                        data: {
+                            expenseId: expense.id,
+                            itemId,
+                            amount
+                        }
+                    });
+
+                    // Автодобавление цены в item.prices (если её нет)
+                    const prices = JSON.parse(item.prices);
+                    if (!prices.includes(amount)) {
+                        prices.push(amount);
+                        prices.sort((a, b) => b - a); // последняя использованная сверху
+
+                        await tx.item.update({
+                            where: { id: itemId },
+                            data: { prices: JSON.stringify(prices) }
+                        });
+                    }
+                }
+
+                // 3. Получить expense с items
+                const result = await tx.expense.findUnique({
+                    where: { id: expense.id },
                     include: {
-                        item: {
+                        items: {
                             include: {
-                                category: {
-                                    select: { id: true, name: true, emoji: true }
+                                item: {
+                                    include: {
+                                        category: {
+                                            select: { id: true, name: true, emoji: true }
+                                        }
+                                    }
                                 }
                             }
                         }
                     }
                 });
 
-                // 3. Автодобавление цены в item.prices (если её нет)
-                const prices = JSON.parse(item.prices);
-                if (!prices.includes(amount)) {
-                    prices.push(amount);
-                    prices.sort((a, b) => a - b);
+                // Парсим prices для каждого item
+                result.items.forEach(expenseItem => {
+                    expenseItem.item.prices = JSON.parse(expenseItem.item.prices);
+                });
 
-                    await tx.item.update({
-                        where: { id: itemId },
-                        data: { prices: JSON.stringify(prices) }
-                    });
+                return { success: true, expense: result };
+            });
+        } catch (error) {
+            console.error('Error creating expense:', error);
+            throw error;
+        }
+    }
 
-                    // Обновляем item в ответе с новыми ценами
-                    expense.item.prices = prices;
+
+    async createExpense(userId, data) {
+        const { items, date } = data;
+        const itemIds = items.map(item => item.itemId);
+
+        try {
+            return await prisma.$transaction(async (tx) => {
+                const itemsInDb = await tx.item.findMany({
+                    where: {
+                        id: { in: itemIds },
+                        userId: userId,
+                    },
+                });
+
+                if (itemsInDb.length !== itemIds.length) {
+                    throw new Error('One or more items not found or do not belong to the user');
                 }
+                const expense = await tx.expense.create({
+                    data: {
+                        userId,
+                        date: date ? new Date(date) : new Date(),
+                        items: {
+                            createMany: {
+                                data: items.map(({ itemId, amount }) => ({
+                                    itemId,
+                                    amount,
+                                })),
+                            },
+                        },
+                    },
+                    include: {
+                        items: {
+                            include: {
+                                item: { include: { category: true } },
+                            },
+                        },
+                    },
+                });
+
+                const itemsMap = new Map(itemsInDb.map(item => [item.id, item]));
+                const updatePromises = [];
+
+                for (const { itemId, amount } of items) {
+                    const item = itemsMap.get(itemId);
+                    const prices = JSON.parse(item.prices);
+
+                    if (!prices.includes(amount)) {
+                        prices.push(amount);
+                        prices.sort((a, b) => a - b);
+
+                        updatePromises.push(tx.item.update({
+                            where: { id: itemId },
+                            data: { prices: JSON.stringify(prices) },
+                        }));
+                    }
+                }
+
+                await Promise.all(updatePromises);
+
+                expense.items.forEach(expenseItem => {
+                    if (typeof expenseItem.item.prices === 'string') {
+                        expenseItem.item.prices = JSON.parse(expenseItem.item.prices);
+                    }
+                });
 
                 return { success: true, expense };
             });
@@ -134,6 +233,7 @@ class ExpenseService {
             throw error;
         }
     }
+
 
     /**
      * Получить конкретный расход по ID
@@ -146,10 +246,14 @@ class ExpenseService {
                     userId
                 },
                 include: {
-                    item: {
+                    items: {
                         include: {
-                            category: {
-                                select: { id: true, name: true, emoji: true }
+                            item: {
+                                include: {
+                                    category: {
+                                        select: { id: true, name: true, emoji: true }
+                                    }
+                                }
                             }
                         }
                     }
@@ -160,8 +264,11 @@ class ExpenseService {
                 throw new Error('Expense not found');
             }
 
-            // Парсим prices для консистентности
-            expense.item.prices = JSON.parse(expense.item.prices);
+            expense.items.forEach(expenseItem => {
+                if (typeof expenseItem.item.prices === 'string') {
+                    expenseItem.item.prices = JSON.parse(expenseItem.item.prices);
+                }
+            });
 
             return { success: true, expense };
         } catch (error) {
@@ -171,14 +278,14 @@ class ExpenseService {
     }
 
     /**
-     * Обновить расход с автодобавлением новой цены при изменении amount
+     * Обновить расход (только дату, так как товары обновляются через ExpenseItem)
      */
     async updateExpense(expenseId, userId, data) {
         try {
-            const { amount, date, itemId } = data;
+            const { date, amount } = data;
 
             return await prisma.$transaction(async (tx) => {
-                // 1. Проверка прав доступа
+                // Проверка прав доступа
                 const expense = await tx.expense.findFirst({
                     where: { id: expenseId, userId }
                 });
@@ -187,73 +294,100 @@ class ExpenseService {
                     throw new Error('Expense not found');
                 }
 
-                const updateData = {};
-
-                // Обновление amount
+                // Если передан amount, значит обновляем первый ExpenseItem (для обратной совместимости)
                 if (amount !== undefined) {
                     if (typeof amount !== 'number' || amount <= 0) {
                         throw new Error('Amount must be a positive number');
                     }
-                    updateData.amount = amount;
+
+                    // Получаем первый ExpenseItem
+                    const expenseItems = await tx.expenseItem.findMany({
+                        where: { expenseId },
+                        take: 1
+                    });
+
+                    if (expenseItems.length === 0) {
+                        throw new Error('Expense has no items');
+                    }
+
+                    const expenseItem = expenseItems[0];
+
+                    // Обновляем amount
+                    await tx.expenseItem.update({
+                        where: { id: expenseItem.id },
+                        data: { amount }
+                    });
+
+                    // Добавляем новую цену в item.prices
+                    const item = await tx.item.findUnique({
+                        where: { id: expenseItem.itemId }
+                    });
+
+                    if (item) {
+                        const prices = JSON.parse(item.prices);
+                        if (!prices.includes(amount)) {
+                            prices.push(amount);
+                            prices.sort((a, b) => a - b);
+
+                            await tx.item.update({
+                                where: { id: item.id },
+                                data: { prices: JSON.stringify(prices) }
+                            });
+                        }
+                    }
                 }
 
-                // Обновление date
+                const updateData = {};
                 if (date !== undefined) {
                     updateData.date = new Date(date);
                 }
 
-                // Обновление itemId
-                if (itemId !== undefined) {
-                    // Проверяем что новый товар существует
-                    const newItem = await tx.item.findFirst({
-                        where: { id: itemId, userId }
-                    });
-
-                    if (!newItem) {
-                        throw new Error('Item not found');
-                    }
-
-                    updateData.itemId = itemId;
-                }
-
-                // 2. Обновляем расход
-                const updatedExpense = await tx.expense.update({
-                    where: { id: expenseId },
-                    data: updateData,
-                    include: {
-                        item: {
-                            include: {
-                                category: {
-                                    select: { id: true, name: true, emoji: true }
+                // Обновляем expense если есть что обновлять
+                let updatedExpense;
+                if (Object.keys(updateData).length > 0) {
+                    updatedExpense = await tx.expense.update({
+                        where: { id: expenseId },
+                        data: updateData,
+                        include: {
+                            items: {
+                                include: {
+                                    item: {
+                                        include: {
+                                            category: {
+                                                select: { id: true, name: true, emoji: true }
+                                            }
+                                        }
+                                    }
                                 }
                             }
                         }
+                    });
+                } else {
+                    // Если ничего не обновляли, просто загружаем обновлённый expense
+                    updatedExpense = await tx.expense.findUnique({
+                        where: { id: expenseId },
+                        include: {
+                            items: {
+                                include: {
+                                    item: {
+                                        include: {
+                                            category: {
+                                                select: { id: true, name: true, emoji: true }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    });
+                }
+
+                // Парсим prices
+                updatedExpense.items.forEach(expenseItem => {
+                    if (typeof expenseItem.item.prices === 'string') {
+                        expenseItem.item.prices = JSON.parse(expenseItem.item.prices);
                     }
                 });
-
-                // 3. Автодобавление новой цены в item.prices (если amount изменился)
-                if (amount !== undefined) {
-                    const item = updatedExpense.item;
-                    const prices = JSON.parse(item.prices);
-
-                    if (!prices.includes(amount)) {
-                        prices.push(amount);
-                        prices.sort((a, b) => a - b);
-
-                        await tx.item.update({
-                            where: { id: updatedExpense.itemId },
-                            data: { prices: JSON.stringify(prices) }
-                        });
-
-                        // Обновляем prices в ответе
-                        updatedExpense.item.prices = prices;
-                    } else {
-                        updatedExpense.item.prices = prices;
-                    }
-                } else {
-                    // Парсим prices если amount не менялся
-                    updatedExpense.item.prices = JSON.parse(updatedExpense.item.prices);
-                }
 
                 return { success: true, expense: updatedExpense };
             });
@@ -321,39 +455,52 @@ class ExpenseService {
                     }
                 },
                 include: {
-                    item: {
+                    items: {
                         include: {
-                            category: {
-                                select: { id: true, name: true, emoji: true }
+                            item: {
+                                include: {
+                                    category: {
+                                        select: { id: true, name: true, emoji: true }
+                                    }
+                                }
                             }
                         }
                     }
                 }
             });
 
-            // Считаем общую сумму и количество
-            const total = expenses.reduce((sum, e) => sum + e.amount, 0);
-            const count = expenses.length;
+            // Считаем общую сумму и количество товаров
+            let total = 0;
+            let count = 0;
+
+            expenses.forEach(expense => {
+                expense.items.forEach(expenseItem => {
+                    total += expenseItem.amount;
+                    count++;
+                });
+            });
 
             // Группируем по категориям
-            const grouped = expenses.reduce((acc, expense) => {
-                const catId = expense.item.categoryId || 'null';
+            const grouped = {};
 
-                if (!acc[catId]) {
-                    acc[catId] = {
-                        id: expense.item.categoryId,
-                        name: expense.item.category?.name || 'Без категории',
-                        emoji: expense.item.category?.emoji || null,
-                        total: 0,
-                        count: 0
-                    };
-                }
+            expenses.forEach(expense => {
+                expense.items.forEach(expenseItem => {
+                    const catId = expenseItem.item.categoryId || 'null';
 
-                acc[catId].total += expense.amount;
-                acc[catId].count++;
+                    if (!grouped[catId]) {
+                        grouped[catId] = {
+                            id: expenseItem.item.categoryId,
+                            name: expenseItem.item.category?.name || 'Без категории',
+                            emoji: expenseItem.item.category?.emoji || null,
+                            total: 0,
+                            count: 0
+                        };
+                    }
 
-                return acc;
-            }, {});
+                    grouped[catId].total += expenseItem.amount;
+                    grouped[catId].count++;
+                });
+            });
 
             // Добавляем проценты и сортируем по убыванию total
             const byCategory = Object.values(grouped)
