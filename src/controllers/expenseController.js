@@ -54,6 +54,12 @@ class ExpenseController {
                         message: 'Each item must have valid amount (positive number)'
                     });
                 }
+                if (item.quantity !== undefined && (!Number.isInteger(item.quantity) || item.quantity <= 0)) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Each item quantity must be a positive integer'
+                    });
+                }
             }
 
             const result = await expenseService.createExpense(userId, {

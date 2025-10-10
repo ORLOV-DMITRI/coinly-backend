@@ -77,5 +77,6 @@ model ExpenseItem {
   itemId    String
   item      Item     @relation(fields: [itemId], references: [id])
   amount    Float
+  quantity  Int      @default(1)
   createdAt DateTime @default(now())
 }

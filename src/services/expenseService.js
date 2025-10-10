@@ -231,10 +231,11 @@ class ExpenseService {
 
                     // Создаем новые ExpenseItem
                     await tx.expenseItem.createMany({
-                        data: items.map(({ itemId, amount }) => ({
+                        data: items.map(({ itemId, amount, quantity = 1 }) => ({
                             expenseId: existingExpense.id,
                             itemId,
                             amount,
+                            quantity,
                         })),
                     });
 
@@ -259,9 +260,10 @@ class ExpenseService {
                             date: targetDate,
                             items: {
                                 createMany: {
-                                    data: items.map(({ itemId, amount }) => ({
+                                    data: items.map(({ itemId, amount, quantity = 1 }) => ({
                                         itemId,
                                         amount,
+                                        quantity,
                                     })),
                                 },
                             },
