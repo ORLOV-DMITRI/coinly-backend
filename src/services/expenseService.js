@@ -80,6 +80,45 @@ class ExpenseService {
     }
 
     /**
+     * Найти расход за конкретную дату (игнорируя время)
+     * @param {string} userId - ID пользователя
+     * @param {Date} date - Дата расхода
+     * @param {object} tx - Prisma транзакция (опционально)
+     * @returns {Promise<object|null>} - Expense или null
+     */
+    async findExpenseByDate(userId, date, tx = prisma) {
+        const targetDate = new Date(date);
+
+        // Начало дня (00:00:00.000)
+        const startOfDay = new Date(
+            targetDate.getFullYear(),
+            targetDate.getMonth(),
+            targetDate.getDate(),
+            0, 0, 0, 0
+        );
+
+        // Конец дня (23:59:59.999)
+        const endOfDay = new Date(
+            targetDate.getFullYear(),
+            targetDate.getMonth(),
+            targetDate.getDate(),
+            23, 59, 59, 999
+        );
+
+        const expense = await tx.expense.findFirst({
+            where: {
+                userId,
+                date: {
+                    gte: startOfDay,
+                    lte: endOfDay
+                }
+            }
+        });
+
+        return expense;
+    }
+
+    /**
      * Создать расход с автодобавлением цены в item.prices
      * Использует Prisma транзакцию для атомарности
      */
@@ -165,9 +204,11 @@ class ExpenseService {
     async createExpense(userId, data) {
         const { items, date } = data;
         const itemIds = items.map(item => item.itemId);
+        const targetDate = date ? new Date(date) : new Date();
 
         try {
             return await prisma.$transaction(async (tx) => {
+                // 1. Проверка что все товары существуют и принадлежат пользователю
                 const itemsInDb = await tx.item.findMany({
                     where: {
                         id: { in: itemIds },
@@ -178,28 +219,64 @@ class ExpenseService {
                 if (itemsInDb.length !== itemIds.length) {
                     throw new Error('One or more items not found or do not belong to the user');
                 }
-                const expense = await tx.expense.create({
-                    data: {
-                        userId,
-                        date: date ? new Date(date) : new Date(),
-                        items: {
-                            createMany: {
-                                data: items.map(({ itemId, amount }) => ({
-                                    itemId,
-                                    amount,
-                                })),
-                            },
-                        },
-                    },
-                    include: {
-                        items: {
-                            include: {
-                                item: { include: { category: true } },
-                            },
-                        },
-                    },
-                });
 
+                // 2. Проверяем: есть ли уже Expense на эту дату?
+                const existingExpense = await this.findExpenseByDate(userId, targetDate, tx);
+
+                let expense;
+
+                if (existingExpense) {
+                    // 2a. Найден существующий расход → добавляем к нему ExpenseItem
+                    console.log(`[createExpense] Found existing expense for date ${targetDate.toISOString().split('T')[0]}, adding items to it (id: ${existingExpense.id})`);
+
+                    // Создаем новые ExpenseItem
+                    await tx.expenseItem.createMany({
+                        data: items.map(({ itemId, amount }) => ({
+                            expenseId: existingExpense.id,
+                            itemId,
+                            amount,
+                        })),
+                    });
+
+                    // Загружаем обновленный expense
+                    expense = await tx.expense.findUnique({
+                        where: { id: existingExpense.id },
+                        include: {
+                            items: {
+                                include: {
+                                    item: { include: { category: true } },
+                                },
+                            },
+                        },
+                    });
+                } else {
+                    // 2b. Не найден → создаем новый Expense
+                    console.log(`[createExpense] No expense found for date ${targetDate.toISOString().split('T')[0]}, creating new one`);
+
+                    expense = await tx.expense.create({
+                        data: {
+                            userId,
+                            date: targetDate,
+                            items: {
+                                createMany: {
+                                    data: items.map(({ itemId, amount }) => ({
+                                        itemId,
+                                        amount,
+                                    })),
+                                },
+                            },
+                        },
+                        include: {
+                            items: {
+                                include: {
+                                    item: { include: { category: true } },
+                                },
+                            },
+                        },
+                    });
+                }
+
+                // 3. Обновляем prices для каждого товара
                 const itemsMap = new Map(itemsInDb.map(item => [item.id, item]));
                 const updatePromises = [];
 
@@ -220,6 +297,7 @@ class ExpenseService {
 
                 await Promise.all(updatePromises);
 
+                // 4. Парсим prices для каждого item в ответе
                 expense.items.forEach(expenseItem => {
                     if (typeof expenseItem.item.prices === 'string') {
                         expenseItem.item.prices = JSON.parse(expenseItem.item.prices);
