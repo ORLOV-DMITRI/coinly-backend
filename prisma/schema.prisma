@@ -3,7 +3,7 @@ generator client {
 }
 
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 
@@ -13,7 +13,7 @@ model User {
   password String?
   name     String
 
-  googleId String? @unique
+  googleId      String? @unique
   monthlyBudget Float?
 
   createdAt DateTime @default(now())
