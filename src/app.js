@@ -7,6 +7,7 @@ const categoryRoutes = require('./routes/categoryRoutes');
 const itemRoutes = require('./routes/itemRoutes');
 const expenseRoutes = require('./routes/expenseRoutes');
 const expenseItemRoutes = require('./routes/expenseItemRoutes');
+const userRoutes = require('./routes/userRoutes');
 
 const app = express();
 const PORT = process.env.PORT || 5000;
@@ -38,6 +39,7 @@ app.use('/api/categories', categoryRoutes);
 app.use('/api/items', itemRoutes);
 app.use('/api/expenses', expenseRoutes);
 app.use('/api/expense-items', expenseItemRoutes);
+app.use('/api/users', userRoutes);
 
 app.use((err, req, res, next) => {
     console.error(err.stack);

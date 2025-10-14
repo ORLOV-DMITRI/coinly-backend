@@ -611,6 +611,84 @@ class ExpenseService {
             throw error;
         }
     }
+
+    /**
+     * Получить статистику по неделям месяца
+     * Деление: 1-7, 8-14, 15-21, 22-31
+     */
+    async getWeeklyStats(userId, month) {
+        try {
+            // Определяем период
+            let startDate, endDate, periodMonth;
+
+            if (month) {
+                const [year, monthNum] = month.split('-');
+                startDate = new Date(year, monthNum - 1, 1);
+                endDate = new Date(year, monthNum, 0, 23, 59, 59, 999);
+                periodMonth = month;
+            } else {
+                // Текущий месяц по умолчанию
+                const now = new Date();
+                startDate = new Date(now.getFullYear(), now.getMonth(), 1);
+                endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+                periodMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+            }
+
+            // Получаем все расходы за месяц
+            const expenses = await prisma.expense.findMany({
+                where: {
+                    userId,
+                    date: {
+                        gte: startDate,
+                        lte: endDate
+                    }
+                },
+                include: {
+                    items: true
+                }
+            });
+
+            // Инициализируем недели
+            const weeks = [
+                { week: 1, range: '1-7', total: 0 },
+                { week: 2, range: '8-14', total: 0 },
+                { week: 3, range: '15-21', total: 0 },
+                { week: 4, range: '22-31', total: 0 }
+            ];
+
+            // Группируем расходы по неделям
+            expenses.forEach(expense => {
+                const day = expense.date.getDate();
+                const weekNumber = Math.ceil(day / 7);
+                const weekIndex = Math.min(weekNumber - 1, 3); // Ограничиваем 4-й неделей
+
+                const expenseTotal = expense.items.reduce((sum, item) => {
+                    return sum + (item.amount * item.quantity);
+                }, 0);
+
+                weeks[weekIndex].total += expenseTotal;
+            });
+
+            // Вычисляем общую сумму за месяц
+            const monthlyTotal = weeks.reduce((sum, week) => sum + week.total, 0);
+
+            return {
+                success: true,
+                weeklyStats: {
+                    period: {
+                        month: periodMonth,
+                        startDate: startDate.toISOString(),
+                        endDate: endDate.toISOString()
+                    },
+                    monthlyTotal,
+                    weeks
+                }
+            };
+        } catch (error) {
+            console.error('Error getting weekly stats:', error);
+            throw error;
+        }
+    }
 }
 
 module.exports = new ExpenseService();

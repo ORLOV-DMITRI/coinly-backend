@@ -206,6 +206,26 @@ class ExpenseController {
             });
         }
     }
+
+    async getWeeklyStats(req, res) {
+        try {
+            const userId = req.user.userId;
+            const { month } = req.query;
+
+            const result = await expenseService.getWeeklyStats(userId, month);
+
+            res.status(200).json({
+                success: true,
+                weeklyStats: result.weeklyStats
+            });
+        } catch (error) {
+            console.error('Error in getWeeklyStats:', error);
+            res.status(500).json({
+                success: false,
+                message: 'Failed to get weekly statistics'
+            });
+        }
+    }
 }
 
 module.exports = new ExpenseController();

@@ -92,6 +92,7 @@ class AuthService {
                 id: true,
                 email: true,
                 name: true,
+                monthlyBudget: true,
                 createdAt: true,
                 updatedAt: true
             }
