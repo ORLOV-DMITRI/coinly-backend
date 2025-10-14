@@ -504,25 +504,38 @@ class ExpenseService {
     /**
      * Получить статистику за период
      * По умолчанию - текущий месяц
+     * Поддерживает фильтрацию по периоду (week/month/year) и группировку (category/item)
      */
     async getStats(userId, filters = {}) {
         try {
-            const { month } = filters;
+            const { month, period, value, groupBy = 'category' } = filters;
 
             // Определяем период
-            let startDate, endDate, periodMonth;
+            let startDate, endDate, periodType, periodValue;
 
-            if (month) {
+            // Новая логика: period + value (week/month/year)
+            if (period && value) {
+                const result = this._calculatePeriod(period, value);
+                startDate = result.startDate;
+                endDate = result.endDate;
+                periodType = result.type;
+                periodValue = result.value;
+            }
+            // Старая логика: month (для обратной совместимости)
+            else if (month) {
                 const [year, monthNum] = month.split('-');
                 startDate = new Date(year, monthNum - 1, 1);
                 endDate = new Date(year, monthNum, 0, 23, 59, 59, 999);
-                periodMonth = month;
-            } else {
-                // Текущий месяц по умолчанию
+                periodType = 'month';
+                periodValue = month;
+            }
+            // По умолчанию: текущий месяц
+            else {
                 const now = new Date();
                 startDate = new Date(now.getFullYear(), now.getMonth(), 1);
                 endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-                periodMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                periodType = 'month';
+                periodValue = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
             }
 
             // Получаем все расходы за период
@@ -555,56 +568,72 @@ class ExpenseService {
 
             expenses.forEach(expense => {
                 expense.items.forEach(expenseItem => {
-                    total += expenseItem.amount;
-                    count++;
+                    total += expenseItem.amount * expenseItem.quantity;
+                    count += expenseItem.quantity;
                 });
             });
 
-            // Группируем по категориям
-            const grouped = {};
+            // Группируем данные в зависимости от groupBy
+            let byCategory, byItem, topCategory;
 
-            expenses.forEach(expense => {
-                expense.items.forEach(expenseItem => {
-                    const catId = expenseItem.item.categoryId || 'null';
+            if (groupBy === 'item') {
+                byItem = this._groupByItem(expenses, total);
+            } else {
+                // Группировка по категориям (по умолчанию)
+                const grouped = {};
 
-                    if (!grouped[catId]) {
-                        grouped[catId] = {
-                            id: expenseItem.item.categoryId,
-                            name: expenseItem.item.category?.name || 'Без категории',
-                            emoji: expenseItem.item.category?.emoji || null,
-                            total: 0,
-                            count: 0
-                        };
-                    }
+                expenses.forEach(expense => {
+                    expense.items.forEach(expenseItem => {
+                        const catId = expenseItem.item.categoryId || 'null';
 
-                    grouped[catId].total += expenseItem.amount;
-                    grouped[catId].count++;
+                        if (!grouped[catId]) {
+                            grouped[catId] = {
+                                id: expenseItem.item.categoryId,
+                                name: expenseItem.item.category?.name || 'Без категории',
+                                emoji: expenseItem.item.category?.emoji || null,
+                                total: 0,
+                                count: 0
+                            };
+                        }
+
+                        grouped[catId].total += expenseItem.amount * expenseItem.quantity;
+                        grouped[catId].count += expenseItem.quantity;
+                    });
                 });
-            });
 
-            // Добавляем проценты и сортируем по убыванию total
-            const byCategory = Object.values(grouped)
-                .map(cat => ({
-                    ...cat,
-                    percentage: total > 0 ? parseFloat((cat.total / total * 100).toFixed(1)) : 0
-                }))
-                .sort((a, b) => b.total - a.total);
+                // Добавляем проценты и сортируем по убыванию total
+                byCategory = Object.values(grouped)
+                    .map(cat => ({
+                        ...cat,
+                        percentage: total > 0 ? parseFloat((cat.total / total * 100).toFixed(1)) : 0
+                    }))
+                    .sort((a, b) => b.total - a.total);
 
-            const topCategory = byCategory[0] || null;
+                topCategory = byCategory[0] || null;
+            }
+
+            const stats = {
+                period: {
+                    type: periodType,
+                    value: periodValue,
+                    startDate: startDate.toISOString(),
+                    endDate: endDate.toISOString()
+                },
+                total,
+                count
+            };
+
+            // Добавляем данные в зависимости от groupBy
+            if (groupBy === 'item') {
+                stats.byItem = byItem;
+            } else {
+                stats.byCategory = byCategory;
+                stats.topCategory = topCategory;
+            }
 
             return {
                 success: true,
-                stats: {
-                    period: {
-                        month: periodMonth,
-                        startDate: startDate.toISOString(),
-                        endDate: endDate.toISOString()
-                    },
-                    total,
-                    count,
-                    topCategory,
-                    byCategory
-                }
+                stats
             };
         } catch (error) {
             console.error('Error getting stats:', error);
@@ -688,6 +717,125 @@ class ExpenseService {
             console.error('Error getting weekly stats:', error);
             throw error;
         }
+    }
+
+    /**
+     * Вспомогательный метод: рассчитать период (week/month/year)
+     * @private
+     */
+    _calculatePeriod(period, value) {
+        const now = new Date();
+        let startDate, endDate, type, periodValue;
+
+        if (period === 'week') {
+            // value = 1-4 (номер недели в текущем месяце)
+            const weekNumber = parseInt(value);
+            if (weekNumber < 1 || weekNumber > 4) {
+                throw new Error('Week number must be between 1 and 4');
+            }
+
+            // Вычисляем границы недели в текущем месяце
+            const year = now.getFullYear();
+            const month = now.getMonth();
+
+            // Деление: 1-7, 8-14, 15-21, 22-31
+            const dayRanges = [
+                [1, 7],
+                [8, 14],
+                [15, 21],
+                [22, 31]
+            ];
+
+            const [startDay, endDay] = dayRanges[weekNumber - 1];
+
+            startDate = new Date(year, month, startDay, 0, 0, 0, 0);
+
+            // Для endDay используем последний день месяца если это 4 неделя
+            const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
+            const actualEndDay = weekNumber === 4 ? lastDayOfMonth : endDay;
+
+            endDate = new Date(year, month, actualEndDay, 23, 59, 59, 999);
+
+            type = 'week';
+            periodValue = `${weekNumber}`;
+        } else if (period === 'month') {
+            // value = YYYY-MM
+            const [year, monthNum] = value.split('-');
+            startDate = new Date(year, monthNum - 1, 1, 0, 0, 0, 0);
+            endDate = new Date(year, monthNum, 0, 23, 59, 59, 999);
+
+            type = 'month';
+            periodValue = value;
+        } else if (period === 'year') {
+            // value = YYYY
+            const year = parseInt(value);
+            startDate = new Date(year, 0, 1, 0, 0, 0, 0);
+            endDate = new Date(year, 11, 31, 23, 59, 59, 999);
+
+            type = 'year';
+            periodValue = value;
+        } else {
+            throw new Error('Invalid period type. Must be: week, month, or year');
+        }
+
+        return {
+            startDate,
+            endDate,
+            type,
+            value: periodValue
+        };
+    }
+
+    /**
+     * Вспомогательный метод: группировка по товарам
+     * @private
+     */
+    _groupByItem(expenses, total) {
+        const grouped = {};
+
+        expenses.forEach(expense => {
+            expense.items.forEach(expenseItem => {
+                const itemId = expenseItem.itemId;
+
+                if (!grouped[itemId]) {
+                    grouped[itemId] = {
+                        id: itemId,
+                        name: expenseItem.item.name,
+                        total: 0,
+                        count: 0,
+                        amounts: [] // Для расчёта средней цены
+                    };
+                }
+
+                const itemTotal = expenseItem.amount * expenseItem.quantity;
+                grouped[itemId].total += itemTotal;
+                grouped[itemId].count += expenseItem.quantity;
+
+                // Сохраняем все цены для расчёта средней
+                for (let i = 0; i < expenseItem.quantity; i++) {
+                    grouped[itemId].amounts.push(expenseItem.amount);
+                }
+            });
+        });
+
+        // Преобразуем в массив, добавляем среднюю цену, сортируем
+        const byItem = Object.values(grouped)
+            .map(item => {
+                const averagePrice = item.amounts.length > 0
+                    ? parseFloat((item.amounts.reduce((sum, price) => sum + price, 0) / item.amounts.length).toFixed(2))
+                    : 0;
+
+                return {
+                    id: item.id,
+                    name: item.name,
+                    total: item.total,
+                    count: item.count,
+                    averagePrice
+                };
+            })
+            .sort((a, b) => b.total - a.total);
+
+        return byItem;
     }
 }
 

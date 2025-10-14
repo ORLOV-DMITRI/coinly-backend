@@ -190,9 +190,71 @@ class ExpenseController {
     async getStats(req, res) {
         try {
             const userId = req.user.userId;
-            const { month } = req.query;
+            const { month, period, value, groupBy } = req.query;
 
-            const result = await expenseService.getStats(userId, { month });
+            // Валидация period
+            if (period && !['week', 'month', 'year'].includes(period)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid period. Must be: week, month, or year'
+                });
+            }
+
+            // Валидация groupBy
+            if (groupBy && !['category', 'item'].includes(groupBy)) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Invalid groupBy. Must be: category or item'
+                });
+            }
+
+            // Валидация value для period
+            if (period && !value) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'Value is required when period is specified'
+                });
+            }
+
+            // Валидация для week: value должен быть 1-4
+            if (period === 'week') {
+                const weekNum = parseInt(value);
+                if (isNaN(weekNum) || weekNum < 1 || weekNum > 4) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Week value must be a number between 1 and 4'
+                    });
+                }
+            }
+
+            // Валидация для month: value должен быть формата YYYY-MM
+            if (period === 'month' && value) {
+                const monthRegex = /^\d{4}-\d{2}$/;
+                if (!monthRegex.test(value)) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Month value must be in format YYYY-MM'
+                    });
+                }
+            }
+
+            // Валидация для year: value должен быть формата YYYY
+            if (period === 'year' && value) {
+                const yearNum = parseInt(value);
+                if (isNaN(yearNum) || value.length !== 4) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'Year value must be a 4-digit number'
+                    });
+                }
+            }
+
+            const result = await expenseService.getStats(userId, {
+                month,
+                period,
+                value,
+                groupBy
+            });
 
             res.status(200).json({
                 success: true,
@@ -200,6 +262,16 @@ class ExpenseController {
             });
         } catch (error) {
             console.error('Error in getStats:', error);
+
+            // Обработка специфичных ошибок из сервиса
+            if (error.message.includes('must be between') ||
+                error.message.includes('Invalid period')) {
+                return res.status(400).json({
+                    success: false,
+                    message: error.message
+                });
+            }
+
             res.status(500).json({
                 success: false,
                 message: 'Failed to get statistics'
