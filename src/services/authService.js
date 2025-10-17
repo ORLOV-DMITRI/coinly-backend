@@ -20,7 +20,7 @@ class AuthService {
         };
 
         return jwt.sign(payload, process.env.JWT_SECRET, {
-            expiresIn: '24h'
+            expiresIn: '365d' // 1 год - практически вечный для разработки
         });
     }
 

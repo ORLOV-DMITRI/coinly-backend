@@ -19,9 +19,10 @@ model User {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  categories Category[]
-  items      Item[]
-  expenses   Expense[]
+  categories    Category[]
+  items         Item[]
+  expenses      Expense[]
+  shoppingLists ShoppingList[]
 
   @@map("users")
 }
@@ -49,13 +50,14 @@ model Item {
   isFavorite Boolean @default(false)
   userId     String
 
-  user     User      @relation(fields: [userId], references: [id], onDelete: Cascade)
-  category Category? @relation(fields: [categoryId], references: [id], onDelete: SetNull)
-  expenses Expense[]
+  user              User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  category          Category?          @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  expenses          Expense[]
+  expenseItems      ExpenseItem[]
+  shoppingListItems ShoppingListItem[]
 
-  createdAt   DateTime      @default(now())
-  updatedAt   DateTime      @updatedAt
-  ExpenseItem ExpenseItem[]
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@map("items")
 }
@@ -80,4 +82,39 @@ model ExpenseItem {
   amount    Float
   quantity  Int      @default(1)
   createdAt DateTime @default(now())
+}
+
+model ShoppingList {
+  id        String   @id @default(cuid())
+  name      String
+  status    String   @default("active") // "active" | "completed" | "cancelled"
+  userId    String
+  expenseId String?  // Ссылка на созданный расход после завершения
+
+  user  User               @relation(fields: [userId], references: [id], onDelete: Cascade)
+  items ShoppingListItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("shopping_lists")
+}
+
+model ShoppingListItem {
+  id              String  @id @default(cuid())
+  shoppingListId  String
+  itemId          String
+  plannedQuantity Int     @default(1)
+  actualQuantity  Int?
+  plannedPrice    Float?  // Может быть null при создании
+  actualPrice     Float?  // Заполняется в магазине
+  isPurchased     Boolean @default(false)
+
+  shoppingList ShoppingList @relation(fields: [shoppingListId], references: [id], onDelete: Cascade)
+  item         Item         @relation(fields: [itemId], references: [id])
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@map("shopping_list_items")
 }
