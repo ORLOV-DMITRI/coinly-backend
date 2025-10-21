@@ -12,5 +12,6 @@ router.get('/google', oauthController.googleAuth);
 router.get('/google/callback', oauthController.googleCallback);
 
 router.get('/me', authenticateToken, authController.getMe);
+router.put('/settings', authenticateToken, authController.updateSettings);
 
 module.exports = router;

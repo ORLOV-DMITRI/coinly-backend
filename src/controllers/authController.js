@@ -116,6 +116,64 @@ class AuthController {
             });
         }
     }
+
+    async updateSettings(req, res) {
+        try {
+            const userId = req.user.userId;
+            const { monthlyBudget, monthStartDay } = req.body;
+
+            // Базовая валидация
+            if (monthlyBudget === undefined && monthStartDay === undefined) {
+                return res.status(400).json({
+                    success: false,
+                    message: 'At least one setting must be provided (monthlyBudget or monthStartDay)'
+                });
+            }
+
+            // Валидация monthStartDay
+            if (monthStartDay !== undefined) {
+                if (typeof monthStartDay !== 'number' || monthStartDay < 1 || monthStartDay > 28) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'monthStartDay must be a number between 1 and 28'
+                    });
+                }
+            }
+
+            // Валидация monthlyBudget
+            if (monthlyBudget !== undefined) {
+                if (typeof monthlyBudget !== 'number' || monthlyBudget < 0) {
+                    return res.status(400).json({
+                        success: false,
+                        message: 'monthlyBudget must be a positive number'
+                    });
+                }
+            }
+
+            const result = await authService.updateSettings(userId, { monthlyBudget, monthStartDay });
+
+            res.status(200).json({
+                success: true,
+                message: 'Settings updated successfully',
+                user: result.user
+            });
+
+        } catch (error) {
+            console.error('UpdateSettings error:', error);
+
+            if (error.message.includes('monthStartDay') || error.message.includes('monthlyBudget')) {
+                return res.status(400).json({
+                    success: false,
+                    message: error.message
+                });
+            }
+
+            res.status(500).json({
+                success: false,
+                message: 'Internal server error'
+            });
+        }
+    }
 }
 
 module.exports = new AuthController();

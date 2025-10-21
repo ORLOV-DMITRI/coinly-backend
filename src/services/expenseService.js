@@ -510,12 +510,20 @@ class ExpenseService {
         try {
             const { month, period, value, groupBy = 'category' } = filters;
 
+            // Получаем monthStartDay из профиля пользователя
+            const user = await prisma.user.findUnique({
+                where: { id: userId },
+                select: { monthStartDay: true }
+            });
+
+            const monthStartDay = user?.monthStartDay || 1;
+
             // Определяем период
             let startDate, endDate, periodType, periodValue;
 
             // Новая логика: period + value (week/month/year)
             if (period && value) {
-                const result = this._calculatePeriod(period, value);
+                const result = this._calculatePeriod(period, value, monthStartDay);
                 startDate = result.startDate;
                 endDate = result.endDate;
                 periodType = result.type;
@@ -524,18 +532,31 @@ class ExpenseService {
             // Старая логика: month (для обратной совместимости)
             else if (month) {
                 const [year, monthNum] = month.split('-');
-                startDate = new Date(year, monthNum - 1, 1);
-                endDate = new Date(year, monthNum, 0, 23, 59, 59, 999);
+                startDate = new Date(year, monthNum - 1, monthStartDay);
+                endDate = new Date(year, monthNum, monthStartDay - 1, 23, 59, 59, 999);
                 periodType = 'month';
                 periodValue = month;
             }
-            // По умолчанию: текущий месяц
+            // По умолчанию: текущий финансовый месяц
             else {
                 const now = new Date();
-                startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-                endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
+                const today = now.getDate();
+                const currentMonth = now.getMonth();
+                const currentYear = now.getFullYear();
+
+                if (today >= monthStartDay) {
+                    // Текущий финансовый месяц
+                    startDate = new Date(currentYear, currentMonth, monthStartDay);
+                    endDate = new Date(currentYear, currentMonth + 1, monthStartDay - 1, 23, 59, 59, 999);
+                    periodValue = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
+                } else {
+                    // Прошлый финансовый месяц
+                    startDate = new Date(currentYear, currentMonth - 1, monthStartDay);
+                    endDate = new Date(currentYear, currentMonth, monthStartDay - 1, 23, 59, 59, 999);
+                    periodValue = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+                }
+
                 periodType = 'month';
-                periodValue = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
             }
 
             // Получаем все расходы за период
@@ -642,28 +663,58 @@ class ExpenseService {
     }
 
     /**
-     * Получить статистику по неделям месяца
-     * Деление: 1-7, 8-14, 15-21, 22-31
+     * Получить статистику по неделям финансового месяца
+     * Деление на 4 недели относительно monthStartDay
      */
     async getWeeklyStats(userId, month) {
         try {
-            // Определяем период
+            // Получаем monthStartDay из профиля пользователя
+            const user = await prisma.user.findUnique({
+                where: { id: userId },
+                select: { monthStartDay: true }
+            });
+
+            const monthStartDay = user?.monthStartDay || 1;
+
+            // Определяем период финансового месяца
             let startDate, endDate, periodMonth;
 
             if (month) {
                 const [year, monthNum] = month.split('-');
-                startDate = new Date(year, monthNum - 1, 1);
-                endDate = new Date(year, monthNum, 0, 23, 59, 59, 999);
+                // Финансовый месяц начинается с monthStartDay
+                startDate = new Date(year, monthNum - 1, monthStartDay);
+                // И заканчивается за день до следующего monthStartDay
+                endDate = new Date(year, monthNum, monthStartDay - 1, 23, 59, 59, 999);
                 periodMonth = month;
             } else {
-                // Текущий месяц по умолчанию
+                // Текущий финансовый месяц
                 const now = new Date();
-                startDate = new Date(now.getFullYear(), now.getMonth(), 1);
-                endDate = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59, 999);
-                periodMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+                const today = now.getDate();
+                const currentMonth = now.getMonth();
+                const currentYear = now.getFullYear();
+
+                if (today >= monthStartDay) {
+                    // Текущий финансовый месяц
+                    startDate = new Date(currentYear, currentMonth, monthStartDay);
+                    endDate = new Date(currentYear, currentMonth + 1, monthStartDay - 1, 23, 59, 59, 999);
+                    periodMonth = `${currentYear}-${String(currentMonth + 1).padStart(2, '0')}`;
+                } else {
+                    // Прошлый финансовый месяц
+                    startDate = new Date(currentYear, currentMonth - 1, monthStartDay);
+                    endDate = new Date(currentYear, currentMonth, monthStartDay - 1, 23, 59, 59, 999);
+                    periodMonth = `${currentYear}-${String(currentMonth).padStart(2, '0')}`;
+                }
             }
 
-            // Получаем все расходы за месяц
+            // Рассчитываем количество дней в финансовом месяце
+            const daysInFinancialMonth = Math.ceil(
+                (endDate - startDate) / (1000 * 60 * 60 * 24)
+            ) + 1;
+
+            // Делим на 4 недели
+            const daysPerWeek = Math.ceil(daysInFinancialMonth / 4);
+
+            // Получаем все расходы за финансовый месяц
             const expenses = await prisma.expense.findMany({
                 where: {
                     userId,
@@ -677,19 +728,34 @@ class ExpenseService {
                 }
             });
 
-            // Инициализируем недели
-            const weeks = [
-                { week: 1, range: '1-7', total: 0 },
-                { week: 2, range: '8-14', total: 0 },
-                { week: 3, range: '15-21', total: 0 },
-                { week: 4, range: '22-31', total: 0 }
-            ];
+            // Инициализируем недели с динамическими границами
+            const weeks = [];
+            for (let i = 0; i < 4; i++) {
+                const weekStartDay = i * daysPerWeek;
+                const weekEndDay = i === 3 ? daysInFinancialMonth - 1 : (i + 1) * daysPerWeek - 1;
+
+                const weekStart = new Date(startDate);
+                weekStart.setDate(weekStart.getDate() + weekStartDay);
+
+                const weekEnd = new Date(startDate);
+                weekEnd.setDate(weekEnd.getDate() + weekEndDay);
+
+                weeks.push({
+                    week: i + 1,
+                    range: `${weekStart.getDate()}-${weekEnd.getDate()}`,
+                    total: 0
+                });
+            }
 
             // Группируем расходы по неделям
             expenses.forEach(expense => {
-                const day = expense.date.getDate();
-                const weekNumber = Math.ceil(day / 7);
-                const weekIndex = Math.min(weekNumber - 1, 3); // Ограничиваем 4-й неделей
+                // Вычисляем день относительно начала финансового месяца
+                const daysSinceStart = Math.floor(
+                    (expense.date - startDate) / (1000 * 60 * 60 * 24)
+                );
+
+                // Определяем номер недели
+                const weekIndex = Math.min(Math.floor(daysSinceStart / daysPerWeek), 3);
 
                 const expenseTotal = expense.items.reduce((sum, item) => {
                     return sum + (item.amount * item.quantity);
@@ -721,48 +787,72 @@ class ExpenseService {
 
     /**
      * Вспомогательный метод: рассчитать период (week/month/year)
+     * @param {string} period - Тип периода: week, month, year
+     * @param {string} value - Значение периода
+     * @param {number} monthStartDay - День начала финансового месяца (1-28)
      * @private
      */
-    _calculatePeriod(period, value) {
+    _calculatePeriod(period, value, monthStartDay = 1) {
         const now = new Date();
         let startDate, endDate, type, periodValue;
 
         if (period === 'week') {
-            // value = 1-4 (номер недели в текущем месяце)
+            // value = 1-4 (номер недели в финансовом месяце)
             const weekNumber = parseInt(value);
             if (weekNumber < 1 || weekNumber > 4) {
                 throw new Error('Week number must be between 1 and 4');
             }
 
-            // Вычисляем границы недели в текущем месяце
-            const year = now.getFullYear();
-            const month = now.getMonth();
+            // Вычисляем границы недели в финансовом месяце
+            const today = now.getDate();
+            const currentMonth = now.getMonth();
+            const currentYear = now.getFullYear();
 
-            // Деление: 1-7, 8-14, 15-21, 22-31
-            const dayRanges = [
-                [1, 7],
-                [8, 14],
-                [15, 21],
-                [22, 31]
-            ];
+            // Определяем начало текущего финансового месяца
+            let financialMonthStart;
+            if (today >= monthStartDay) {
+                // Мы в текущем финансовом месяце
+                financialMonthStart = new Date(currentYear, currentMonth, monthStartDay);
+            } else {
+                // Мы в прошлом финансовом месяце
+                financialMonthStart = new Date(currentYear, currentMonth - 1, monthStartDay);
+            }
 
-            const [startDay, endDay] = dayRanges[weekNumber - 1];
+            // Рассчитываем количество дней в финансовом месяце
+            const financialMonthEnd = new Date(financialMonthStart);
+            financialMonthEnd.setMonth(financialMonthEnd.getMonth() + 1);
+            financialMonthEnd.setDate(financialMonthEnd.getDate() - 1);
 
-            startDate = new Date(year, month, startDay, 0, 0, 0, 0);
+            const daysInFinancialMonth = Math.ceil(
+                (financialMonthEnd - financialMonthStart) / (1000 * 60 * 60 * 24)
+            ) + 1;
 
-            // Для endDay используем последний день месяца если это 4 неделя
-            const lastDayOfMonth = new Date(year, month + 1, 0).getDate();
-            const actualEndDay = weekNumber === 4 ? lastDayOfMonth : endDay;
+            // Делим финансовый месяц на 4 недели
+            const daysPerWeek = Math.ceil(daysInFinancialMonth / 4);
 
-            endDate = new Date(year, month, actualEndDay, 23, 59, 59, 999);
+            // Вычисляем границы недели
+            const weekStartDay = (weekNumber - 1) * daysPerWeek;
+            const weekEndDay = weekNumber === 4 ? daysInFinancialMonth - 1 : weekNumber * daysPerWeek - 1;
+
+            startDate = new Date(financialMonthStart);
+            startDate.setDate(startDate.getDate() + weekStartDay);
+            startDate.setHours(0, 0, 0, 0);
+
+            endDate = new Date(financialMonthStart);
+            endDate.setDate(endDate.getDate() + weekEndDay);
+            endDate.setHours(23, 59, 59, 999);
 
             type = 'week';
             periodValue = `${weekNumber}`;
         } else if (period === 'month') {
-            // value = YYYY-MM
+            // value = YYYY-MM (месяц когда начался финансовый период)
             const [year, monthNum] = value.split('-');
-            startDate = new Date(year, monthNum - 1, 1, 0, 0, 0, 0);
-            endDate = new Date(year, monthNum, 0, 23, 59, 59, 999);
+
+            // Начало финансового месяца
+            startDate = new Date(year, monthNum - 1, monthStartDay, 0, 0, 0, 0);
+
+            // Конец финансового месяца = начало следующего - 1 день
+            endDate = new Date(year, monthNum, monthStartDay - 1, 23, 59, 59, 999);
 
             type = 'month';
             periodValue = value;

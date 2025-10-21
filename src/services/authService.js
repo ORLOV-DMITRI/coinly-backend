@@ -86,23 +86,35 @@ class AuthService {
     }
 
     async getUserById(userId) {
-        const user = await prisma.user.findUnique({
-            where: { id: userId },
-            select: {
-                id: true,
-                email: true,
-                name: true,
-                monthlyBudget: true,
-                createdAt: true,
-                updatedAt: true
-            }
-        });
+        console.log('getUserById called:', userId);
+        try{
+            const user = await prisma.user.findUnique({
+                where: { id: userId },
+                select: {
+                    id: true,
+                    email: true,
+                    name: true,
+                    monthlyBudget: true,
+                    monthStartDay: true,
+                    createdAt: true,
+                    updatedAt: true
+                }
+            });
 
-        if (!user) {
-            throw new Error('User not found');
+            if (!user) {
+                throw new Error('User not found');
+            }
+
+            console.log('getUserById success:', !!user);
+
+            return user;
+        }catch (error) {
+            console.error('getUserById error:', error.code, error.message);
+            throw error;
         }
 
-        return user;
+
+
     }
 
     verifyToken(token) {
@@ -110,6 +122,63 @@ class AuthService {
             return jwt.verify(token, process.env.JWT_SECRET);
         } catch (error) {
             throw new Error('Invalid or expired token');
+        }
+    }
+
+    /**
+     * Обновить настройки пользователя (monthlyBudget, monthStartDay)
+     */
+    async updateSettings(userId, settings) {
+        try {
+            const { monthlyBudget, monthStartDay } = settings;
+
+            // Валидация monthStartDay
+            if (monthStartDay !== undefined) {
+                if (typeof monthStartDay !== 'number' || monthStartDay < 1 || monthStartDay > 28) {
+                    throw new Error('monthStartDay must be a number between 1 and 28');
+                }
+            }
+
+            // Валидация monthlyBudget
+            if (monthlyBudget !== undefined) {
+                if (typeof monthlyBudget !== 'number' || monthlyBudget < 0) {
+                    throw new Error('monthlyBudget must be a positive number');
+                }
+            }
+
+            // Формируем объект обновления
+            const updateData = {};
+            if (monthlyBudget !== undefined) {
+                updateData.monthlyBudget = monthlyBudget;
+            }
+            if (monthStartDay !== undefined) {
+                updateData.monthStartDay = monthStartDay;
+            }
+
+            // Проверяем что есть что обновлять
+            if (Object.keys(updateData).length === 0) {
+                throw new Error('No settings to update');
+            }
+
+            // Обновляем пользователя
+            const user = await prisma.user.update({
+                where: { id: userId },
+                data: updateData,
+                select: {
+                    id: true,
+                    email: true,
+                    name: true,
+                    monthlyBudget: true,
+                    monthStartDay: true,
+                    createdAt: true,
+                    updatedAt: true
+                }
+            });
+
+            return { success: true, user };
+        } catch (error) {
+            console.error('Error updating settings:', error);
+            throw error;
         }
     }
 }

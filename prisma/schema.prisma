@@ -15,6 +15,7 @@ model User {
 
   googleId      String? @unique
   monthlyBudget Float?
+  monthStartDay Int     @default(1) // День начала финансового месяца (1-28)
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
